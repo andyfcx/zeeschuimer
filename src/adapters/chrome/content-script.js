@@ -9,10 +9,25 @@ window.addEventListener('message', (event) => {
     if (event.source !== window || !event.data || event.data.type !== 'ZS_CAPTURED') {
         return;
     }
-    chrome.runtime.sendMessage({
-        type: 'ZS_CAPTURED',
-        responseText: event.data.responseText,
-        url: event.data.url,
-        documentUrl: event.data.documentUrl
-    });
+
+    // After the extension is reloaded or updated, content scripts left in
+    // already-open tabs lose their connection ('Extension context
+    // invalidated'); drop captures there instead of throwing on every request.
+    if (!chrome.runtime || !chrome.runtime.id) {
+        return;
+    }
+
+    try {
+        const sent = chrome.runtime.sendMessage({
+            type: 'ZS_CAPTURED',
+            responseText: event.data.responseText,
+            url: event.data.url,
+            documentUrl: event.data.documentUrl
+        });
+        if (sent && sent.catch) {
+            sent.catch(() => {});
+        }
+    } catch (e) {
+        // Context invalidated or message could not be delivered
+    }
 });

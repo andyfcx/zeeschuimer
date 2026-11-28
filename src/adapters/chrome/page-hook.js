@@ -11,6 +11,16 @@
  * worker.
  */
 (function () {
+    // Sites like Facebook call fetch/XHR with relative URLs ('/api/graphql/'),
+    // so resolve against the page URL before deciding and before reporting.
+    function absoluteUrl(url) {
+        try {
+            return new URL(String(url), window.location.href).href;
+        } catch (e) {
+            return '';
+        }
+    }
+
     function shouldCapture(url) {
         return typeof url === 'string' && url.startsWith('https://');
     }
@@ -30,9 +40,8 @@
     const _originalFetch = window.fetch;
     window.fetch = async function (...args) {
         const response = await _originalFetch.apply(this, args);
-        const url = typeof args[0] === 'string'
-            ? args[0]
-            : (args[0] instanceof Request ? args[0].url : '');
+        const input = args[0];
+        const url = absoluteUrl(input instanceof Request ? input.url : input);
         if (shouldCapture(url)) {
             response.clone().text()
                 .then(text => postCapture(text, url))
@@ -52,7 +61,7 @@
 
         const _originalOpen = xhr.open;
         xhr.open = function (method, url) {
-            _url = url;
+            _url = absoluteUrl(url);
             return _originalOpen.apply(xhr, arguments);
         };
 
