@@ -9,3 +9,5 @@ build/
 
 # logs
 geckodriver.log
+*.zip
+*.xpi

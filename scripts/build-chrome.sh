@@ -26,6 +26,7 @@ cp "$ROOT/src/core/database.js"   "$OUT/js/"
 cp "$ROOT/src/core/registry.js"   "$OUT/js/"
 cp "$ROOT/src/core/pipeline.js"   "$OUT/js/"
 cp "$ROOT/src/core/navigation.js" "$OUT/js/"
+cp "$ROOT/src/core/zs-parser.js"   "$OUT/js/"
 
 # Chrome-specific scripts  →  js/
 cp "$ROOT/src/adapters/chrome/background.js"     "$OUT/js/background.js"

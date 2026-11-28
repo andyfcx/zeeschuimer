@@ -26,6 +26,7 @@ cp "$ROOT/src/core/database.js"   "$OUT/js/"
 cp "$ROOT/src/core/registry.js"   "$OUT/js/"
 cp "$ROOT/src/core/pipeline.js"   "$OUT/js/"
 cp "$ROOT/src/core/navigation.js" "$OUT/js/"
+cp "$ROOT/src/core/zs-parser.js"   "$OUT/js/"
 
 # Firefox-specific background  →  js/background.js
 cp "$ROOT/src/adapters/firefox/background.js" "$OUT/js/background.js"

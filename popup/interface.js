@@ -1,4 +1,7 @@
 const background = browser.extension.getBackgroundPage();
+// whether the parsed .csv/.json download buttons are offered; on by default
+var parse_export_enabled = true;
+
 var have_4cat = false;
 var xhr;
 var is_uploading = false;
@@ -131,7 +134,7 @@ function activate_buttons() {
                 button.setAttribute('title', '');
             }
 
-        } else if(button.classList.contains('download-ndjson') || button.classList.contains('download-csv') || button.classList.contains('reset')) {
+        } else if(button.classList.contains('download-ndjson') || button.classList.contains('parsed-export') || button.classList.contains('reset')) {
             new_status = !(items > 0);
         }
 
@@ -220,13 +223,16 @@ async function get_stats() {
 
             actions.appendChild(clear_button);
             actions.appendChild(download_button);
-            if (platform === 'Facebook (posts)') {
-                let csv_button = createElement("button", {
-                    "data-platform": platform,
-                    "class": "download-csv"
-                }, ".csv");
-                actions.appendChild(csv_button);
-            }
+            actions.appendChild(createElement("button", {
+                "data-platform": platform,
+                "class": "download-parsed-csv parsed-export tooltippable",
+                "title": "Download the collected items as a parsed, flattened CSV file"
+            }, "parsed .csv"));
+            actions.appendChild(createElement("button", {
+                "data-platform": platform,
+                "class": "download-parsed-json parsed-export tooltippable",
+                "title": "Download the collected items as a parsed, flattened JSON file"
+            }, "parsed .json"));
             actions.appendChild(fourcat_button);
 
             row.appendChild(actions);
@@ -310,20 +316,17 @@ async function button_handler(event) {
 
         event.target.classList.remove('loading');
 
-    } else if (event.target.matches('.download-csv')) {
+    } else if (event.target.matches('.download-parsed-csv') || event.target.matches('.download-parsed-json')) {
         let platform = event.target.getAttribute('data-platform');
-        let date = new Date();
+        let format = event.target.matches('.download-parsed-csv') ? 'csv' : 'json';
         event.target.classList.add('loading');
 
-        let blob = await get_facebook_csv_blob(platform);
-        let filename = 'zeeschuimer-export-' + platform + '-' + date.toISOString().split(".")[0].replace(/:/g, "") + '.csv';
-        const csvUrl = window.URL.createObjectURL(blob);
-        const downloadId = await browser.downloads.download({
-            url: csvUrl,
-            filename: filename,
-            conflictAction: 'uniquify'
-        });
-        downloadUrls.set(downloadId, csvUrl);
+        try {
+            let blob = await get_parsed_blob(platform, format);
+            await download_file(blob, export_filename(platform, 'parsed', format));
+        } catch (e) {
+            document.querySelector('#parse-status').innerText = 'Could not parse items: ' + e;
+        }
 
         event.target.classList.remove('loading');
 
@@ -563,147 +566,98 @@ async function get_blob(platform) {
 }
 
 /**
- * Deep search for all values of a given key anywhere in a nested object/array
+ * Get a Blob of parsed items
+ *
+ * Runs the collected items through zs-parser, which reduces them to a flat
+ * table of the fields that are most useful for analysis, deduplicated by post
+ * ID. The parser's status messages are shown in the interface.
+ *
+ * @param platform  Platform to export items for
+ * @param format  'csv' or 'json'
+ * @returns {Promise<Blob>}
  */
-function deepFind(obj, key) {
-    const results = [];
-    function search(o) {
-        if (!o || typeof o !== 'object') return;
-        if (Array.isArray(o)) {
-            for (const item of o) search(item);
-        } else {
-            for (const k of Object.keys(o)) {
-                if (k === key) results.push(o[k]);
-                search(o[k]);
-            }
-        }
-    }
-    search(obj);
-    return results;
-}
-
-/**
- * Extract reduced Facebook fields from a zeeschuimer item.
- * Mirrors the logic of fb_parser() in FB-ndjson-parser.
- */
-function extractFacebookFields(item) {
-    const data = item.data || {};
-
-    let post_id = item.item_id || data.id || '';
-    if (typeof post_id === 'string' && post_id.startsWith('Story:')) {
-        post_id = post_id.split(':')[1];
-    }
-
-    const postUrls = [...new Set(deepFind(data, 'wwwURL').filter(Boolean))];
-    const post_url = postUrls.join('; ');
-
-    // Find story.creation_time anywhere in the tree
-    function findStoryCreationTimes(o) {
-        const times = [];
-        function search(obj) {
-            if (!obj || typeof obj !== 'object') return;
-            if (Array.isArray(obj)) {
-                for (const el of obj) search(el);
-            } else {
-                if (obj.story && obj.story.creation_time) {
-                    times.push(obj.story.creation_time);
-                }
-                for (const k of Object.keys(obj)) search(obj[k]);
-            }
-        }
-        search(o);
-        return times;
-    }
-    const creationTimes = findStoryCreationTimes(data);
-    let creation_time = 'Unknown';
-    if (creationTimes.length > 0) {
-        const ts = Math.min(...creationTimes);
-        const d = new Date(ts * 1000);
-        creation_time = d.toISOString().replace('T', ' ').split('.')[0];
-    }
-
-    // Find 'attachments' anywhere, then 'url' within each
-    const attachmentContainers = deepFind(data, 'attachments');
-    let attachmentUrls = [];
-    for (const container of attachmentContainers) {
-        attachmentUrls = attachmentUrls.concat(deepFind(container, 'url'));
-    }
-    const attachments = [...new Set(attachmentUrls.filter(Boolean))].join('; ');
-
-    // text from comet_sections[*].content.story.message.text
-    let text = '';
-    const cometSections = Array.isArray(data.comet_sections) ? data.comet_sections : (data.comet_sections ? [data.comet_sections] : []);
-    for (const section of cometSections) {
-        const t = section?.content?.story?.message?.text;
-        if (t) { text = t; break; }
-    }
-
-    // reactions from comet_ufi_summary_and_actions_renderer
-    const ufiRenderers = deepFind(data, 'comet_ufi_summary_and_actions_renderer');
-    let reactions = [];
-    let total_reaction_count = 0;
-    for (const ufi of ufiRenderers) {
-        const edges = ufi?.feedback?.top_reactions?.edges;
-        if (edges && Array.isArray(edges) && edges.length > 0) {
-            reactions = edges.map(e => `${e.node?.localized_name}:${e.reaction_count}`);
-            total_reaction_count = edges.reduce((sum, e) => sum + (e.reaction_count || 0), 0);
-            break;
-        }
-    }
-
-    // comment_count
-    const commentRenderers = deepFind(data, 'comments_count_summary_renderer');
-    let comment_count = 0;
-    for (const cr of commentRenderers) {
-        const total = cr?.feedback?.comment_rendering_instance?.comments?.total_count;
-        if (total !== undefined) { comment_count = total; break; }
-    }
-
-    // share_count
-    const shareCounts = deepFind(data, 'i18n_share_count');
-    const share_count = shareCounts.length > 0 ? (parseInt(String(shareCounts[0]).replace(/,/g, '')) || 0) : 0;
-
-    return {
-        post_id,
-        post_url,
-        creation_time,
-        attachments,
-        text,
-        total_reaction_count,
-        reactions: reactions.join('; '),
-        comment_count,
-        share_count
-    };
-}
-
-/**
- * Build a CSV string (with BOM for Excel) from an array of flat objects
- */
-function buildCsv(rows) {
-    if (rows.length === 0) return '';
-    const headers = Object.keys(rows[0]);
-    const escape = v => {
-        const s = String(v ?? '');
-        return (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r'))
-            ? '"' + s.replace(/"/g, '""') + '"'
-            : s;
-    };
-    const lines = [headers.join(',')];
-    for (const row of rows) {
-        lines.push(headers.map(h => escape(row[h])).join(','));
-    }
-    return '\uFEFF' + lines.join('\r\n');
-}
-
-/**
- * Get a CSV Blob of Facebook items with reduced fields
- */
-async function get_facebook_csv_blob(platform) {
-    const rows = [];
+async function get_parsed_blob(platform, format) {
+    let items = [];
     await iterate_items(platform, function(item) {
-        rows.push(extractFacebookFields(item));
+        items.push(item);
     });
-    return new Blob([buildCsv(rows)], {type: 'text/csv;charset=utf-8'});
+
+    let messages = [];
+    const rows = zs_parser.general_parser(items, message => messages.push(message));
+
+    const status = document.querySelector('#parse-status');
+    if(status) {
+        status.innerText = platform + ': ' + messages.join(' \u2022 ');
+    }
+
+    if(format === 'csv') {
+        return new Blob([zs_parser.to_csv(rows)], {type: 'text/csv;charset=utf-8'});
+    }
+
+    return new Blob([zs_parser.to_json(rows)], {type: 'application/json'});
+}
+
+/**
+ * Download a Blob via the browser's download manager
+ *
+ * The object URL is revoked once the download has finished, via
+ * downloadListener().
+ *
+ * @param blob  Blob to download
+ * @param filename  Name to suggest for the downloaded file
+ * @returns {Promise<void>}
+ */
+async function download_file(blob, filename) {
+    const object_url = window.URL.createObjectURL(blob);
+    const download_id = await browser.downloads.download({
+        url: object_url,
+        filename: filename,
+        conflictAction: 'uniquify'
+    });
+    downloadUrls.set(download_id, object_url);
+}
+
+/**
+ * Build a file name for an export of a given platform's items
+ *
+ * @param platform  Platform the items were collected from
+ * @param suffix  File name suffix, e.g. 'parsed'
+ * @param extension  File extension, without leading dot
+ * @returns {string}
+ */
+function export_filename(platform, suffix, extension) {
+    const date = (new Date()).toISOString().split(".")[0].replace(/:/g, "");
+    return 'zeeschuimer-export-' + platform + '-' + (suffix ? suffix + '-' : '') + date + '.' + extension;
+}
+
+/**
+ * Initialise the 'parsed data' switch
+ *
+ * When on, each platform gets buttons to download its items as a parsed file
+ * in addition to the raw NDJSON. This is on unless it has been switched off.
+ *
+ * @returns {Promise<void>}
+ */
+async function init_parse_export() {
+    const stored = await background.browser.storage.local.get('zs-parse-export');
+    parse_export_enabled = !stored.hasOwnProperty('zs-parse-export') || !!parseInt(stored['zs-parse-export']);
+
+    const checkbox = document.querySelector('#zs-parse-export');
+    checkbox.checked = parse_export_enabled;
+    checkbox.addEventListener('change', toggle_parse_export);
+    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
+}
+
+/**
+ * Toggle availability of the parsed download buttons
+ *
+ * @param e
+ * @returns {Promise<void>}
+ */
+async function toggle_parse_export(e) {
+    parse_export_enabled = !!e.target.checked;
+    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
+    await background.browser.storage.local.set({'zs-parse-export': parse_export_enabled ? '1' : '0'});
 }
 
 /**
@@ -817,6 +771,8 @@ function fastForward(lastRow, idProp, otherCriteria) {
  * Init!
  */
 document.addEventListener('DOMContentLoaded', async function () {
+    await init_parse_export();
+
     get_stats();
     setInterval(get_stats, 1000);
 
