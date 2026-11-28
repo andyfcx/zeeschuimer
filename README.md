@@ -17,7 +17,7 @@ into your own analysis pipeline.
 
 Currently, it supports the following platforms:
 * [TikTok](https://www.tiktok.com) (posts and comments)
-* [Facebook](https://www.facebook.com) (posts only)
+* [Facebook](https://www.facebook.com) (posts, and comments with all levels of replies)
 * [Instagram](https://www.instagram.com) (posts only)
 * [Threads](https://www.threads.com)
 * [X/Twitter](https://www.x.com)
@@ -109,7 +109,7 @@ A [guide to using Zeeschuimer and 4CAT](https://zeeschuimer.4cat.nl/) is availab
    | `to 4CAT` | Uploads the items to a [4CAT](https://github.com/digitalmethodsinitiative/4cat) instance |
    | `Delete` | Removes this platform's captured items |
 
-   The parsed buttons can be hidden with the 'Offer parsed downloads' switch. Facebook, TikTok, Twitter/X and Threads have
+   The parsed buttons can be hidden with the 'Offer parsed downloads' switch. Facebook (posts and comments), TikTok, Twitter/X and Threads have
    dedicated parsers; other platforms use a generic one, so check the columns before relying on them. A short summary 
    (item counts before and after removing duplicates) is shown below the switch after each export.
 5. **Reset between collections.** Delete a platform's items *before* starting a new collection. For example, to build a 
@@ -122,6 +122,21 @@ at the bottom.
 
 If you find yourself scrolling a lot, consider an auto-scroll extension to do it for you, for example 
 [FoxScroller](https://addons.mozilla.org/en-US/firefox/addon/foxscroller/) in Firefox.
+
+### Collecting Facebook comments
+
+Facebook posts and their comments are two separate platforms in the interface: 'Facebook (posts)' and 'Facebook (comments)'.
+Switch on 'Facebook (comments)' (alongside the posts switch if you want both), open a post, and load the comments the 
+way you normally would. Zeeschuimer only sees what Facebook sends to your browser, so:
+
+* Top-level comments are collected as they load; scroll or click 'View more comments' to load further pages.
+* Replies, and replies to replies, are only collected for the comments you expand with 'View replies'. Expand each 
+  thread you want.
+* Comments, replies and replies to replies are all stored as separate items, so the counts in the interface include 
+  every level.
+
+In the parsed export each row is one comment. `post_id` is the same ID that the posts export uses, so comments can be 
+joined to their post, and `parent_comment_id` points a reply at the comment it answers (empty for top-level comments).
 
 ### Troubleshooting
 
@@ -142,9 +157,13 @@ reduce every item to a flat row and remove duplicate posts:
 | Platform | Fields |
 |----------|--------|
 | Facebook | `post_id`, `post_url`, `creation_time`, `attachments`, `text`, `total_reaction_count`, `reactions`, `comment_count`, `share_count` |
+| Facebook (comments) | `comment_id`, `post_id`, `parent_comment_id`, `depth`, `comment_url`, `creation_time`, `text`, `author_name`, `author_id`, `author_url`, `reaction_count`, `reply_count`, `attachments` |
 | TikTok | `post_id`, `post_url`, `creation_time`, `attachments`, `text`, `author_name`, `author_id`, `like_count`, `comment_count`, `share_count`, `play_count` |
 | X/Twitter | `post_id`, `post_url`, `creation_time`, `attachments`, `text`, `author_name`, `author_id`, `like_count`, `retweet_count`, `reply_count`, `quote_count`, `view_count`, `retweeted_from`, `promoted` |
 | Threads | `post_id`, `post_url`, `creation_time`, `attachments`, `text`, `author_name`, `author_id`, `like_count`, `reply_count`, `repost_count`, `reposted_from` |
+
+For Facebook comments, `reaction_count` is the abbreviated figure Facebook shows (for example `672` or `1.2K`), kept as 
+text, and `depth` is 0 for a comment, 1 for a reply and 2 for a reply to a reply.
 
 The Facebook and TikTok parsers are ports of the ones in the 
 [zs-parser](https://github.com/andyfcx/zs-parser) command line tool, so their output is interchangeable with it; the 
@@ -171,6 +190,8 @@ platform. The following limitations are known:
   * 'Suggested for you' and 'Sponsored' posts on the front page feed
 * *TikTok* items that cannot be captured:
   * Live streams
+* *Facebook* comments: only comments and replies that have been loaded in the page are captured, and reaction counts per 
+  reaction type are not collected.
 * In *Chrome*, capture works by hooking the page's `fetch` and `XMLHttpRequest` calls, so it only sees requests made 
   by the page's scripts after the hook is in place. Responses loaded before that, such as a page's initial HTML, are 
   not captured; reloading the page after switching capture on picks up what the page requests afterwards.
@@ -196,7 +217,7 @@ src/
   adapters/
     firefox/     # Firefox background (webRequest filterResponseData)
     chrome/      # Chrome service worker, content script, page hook
-  modules/       # Platform parsers
+  modules/       # Platform parsers (including facebook-comments.js)
 manifests/       # firefox.json (MV2), chrome.json (MV3)
 scripts/         # build-firefox.sh, build-chrome.sh
 popup/           # Interface (interface-chrome.html is the Chrome variant)
@@ -209,6 +230,14 @@ popup/           # Interface (interface-chrome.html is the Chrome variant)
 | Completeness | All matching HTTPS requests | Requests made via `fetch` or XHR after the hook is injected |
 | Background | Persistent page | Service worker (may be suspended) |
 | Popup access to data | `browser.extension.getBackgroundPage()` | Popup opens the Dexie database itself; module list kept in `chrome.storage.local` |
+
+### Debug capture (Chrome)
+
+For developing parsers, the Chrome interface has a collapsed 'Debug capture (Facebook comments)' section. When its 
+switch is on, raw Facebook GraphQL responses that mention comments are kept, together with the query name and variables
+of the request that produced them, and can be downloaded as one JSON file. This is off by default. The file contains 
+raw responses from your logged-in session, so review it before sharing it and prefer public posts. Keep such dumps out 
+of the repository (`dumped-reply-data/` is git-ignored for this purpose).
 
 ## Credits & license
 Zeeschuimer was developed by Stijn Peeters for the [Digital Methods Initiative](https://digitalmethods.net) and is 
