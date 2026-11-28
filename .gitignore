@@ -4,6 +4,8 @@
 .DS_Store
 dist
 build/
+# Raw debug dumps contain data from a logged-in session
+dumped-reply-data/
 
 # Testing artefacts
 .temp-profile

@@ -526,6 +526,72 @@
     }
 
     /**
+     * Parse Facebook comments
+     *
+     * Comments, replies and replies to replies are all stored as flat items.
+     * The post a comment belongs to is the first number in its ID
+     * ('comment:<post id>_<comment id>'), which is also the post ID used by
+     * fb_parser, so comments and posts can be joined on post_id. Replies name
+     * their direct parent in parent_comment_id.
+     */
+    function fc_parser(items, log) {
+        const report = typeof log === "function" ? log : () => {};
+        const rows = [];
+
+        // 'comment:123_456' -> {post: '123', comment: '456'}
+        const split_comment_id = (value) => {
+            const match = /^comment:(\d+)_(\d+)$/.exec(String(value || ""));
+            return match ? {post: match[1], comment: match[2]} : {post: "", comment: ""};
+        };
+
+        for (const item of items) {
+            const data = item.data || {};
+            const ids = split_comment_id(data.id || item.item_id);
+            const parent = data.comment_direct_parent
+                ? split_comment_id(data.comment_direct_parent.id).comment : "";
+            const feedback = data.feedback || {};
+            const author = data.author || {};
+
+            const attachments = [];
+            for (const attachment of data.attachments || []) {
+                const url = deep_find(attachment, "url")[0];
+                if (url) {
+                    attachments.push(url);
+                }
+            }
+
+            const replies = feedback.replies_fields && feedback.replies_fields.total_count !== undefined
+                ? feedback.replies_fields.total_count
+                : (feedback.replies && feedback.replies.count !== undefined ? feedback.replies.count : 0);
+
+            // Facebook abbreviates large counts ('1.2K'), which is kept as is
+            const reactions = feedback.reactors && feedback.reactors.count_reduced !== undefined
+                ? feedback.reactors.count_reduced : 0;
+
+            rows.push({
+                comment_id: String(data.legacy_fbid || ids.comment),
+                post_id: ids.post,
+                parent_comment_id: parent,
+                depth: data.depth !== undefined ? data.depth : 0,
+                comment_url: feedback.url || "",
+                creation_time: format_timestamp(data.created_time),
+                text: data.body && data.body.text ? data.body.text : "",
+                author_name: author.name || "",
+                author_id: author.id || "",
+                author_url: author.url || "",
+                reaction_count: reactions,
+                reply_count: safe_int(replies),
+                attachments: attachments
+            });
+        }
+
+        report("Original Data count: " + rows.length);
+        const deduplicated = remove_duplicates_by_key(rows, "comment_id");
+        report("Deduplicated Data count: " + deduplicated.length);
+        return deduplicated;
+    }
+
+    /**
      * Parse items, using the parser matching their platform
      *
      * Mirrors general_parser(): unknown platforms fall back to the Facebook
@@ -543,7 +609,10 @@
 
         const source_platform = String(items[0].source_platform || "").toLowerCase();
 
-        if (source_platform.indexOf("facebook") !== -1) {
+        if (source_platform.indexOf("facebook") !== -1 && source_platform.indexOf("comment") !== -1) {
+            report("Using Facebook comments parser for platform: " + items[0].source_platform);
+            return fc_parser(items, report);
+        } else if (source_platform.indexOf("facebook") !== -1) {
             report("Using Facebook parser for platform: " + items[0].source_platform);
             return fb_parser(items, report);
         } else if (source_platform.indexOf("tiktok") !== -1) {
@@ -629,6 +698,7 @@
         tk_parser: tk_parser,
         tw_parser: tw_parser,
         th_parser: th_parser,
+        fc_parser: fc_parser,
         general_parser: general_parser,
         to_csv: to_csv,
         to_json: to_json

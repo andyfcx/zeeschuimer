@@ -25,12 +25,34 @@
         return typeof url === 'string' && url.startsWith('https://');
     }
 
-    function postCapture(responseText, url) {
+    // Facebook identifies each GraphQL query by a friendly name and doc_id in
+    // the request body; keep those (and the variables) so captured responses can
+    // be told apart (top-level comments, replies, feed pages, ...).
+    function requestMeta(body) {
+        try {
+            const params = typeof body === 'string'
+                ? new URLSearchParams(body)
+                : (body instanceof URLSearchParams ? body : null);
+            if (!params) {
+                return null;
+            }
+            return {
+                friendly_name: params.get('fb_api_req_friendly_name') || '',
+                doc_id: params.get('doc_id') || '',
+                variables: params.get('variables') || ''
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function postCapture(responseText, url, meta) {
         window.postMessage({
             type: 'ZS_CAPTURED',
             responseText: responseText,
             url: url,
-            documentUrl: window.location.href
+            documentUrl: window.location.href,
+            requestMeta: meta || null
         }, window.location.origin || '*');
     }
 
@@ -42,9 +64,10 @@
         const response = await _originalFetch.apply(this, args);
         const input = args[0];
         const url = absoluteUrl(input instanceof Request ? input.url : input);
+        const meta = requestMeta(args[1] && args[1].body);
         if (shouldCapture(url)) {
             response.clone().text()
-                .then(text => postCapture(text, url))
+                .then(text => postCapture(text, url, meta))
                 .catch(() => {});
         }
         return response;
@@ -58,6 +81,7 @@
     window.XMLHttpRequest = function () {
         const xhr = new _OriginalXHR();
         let _url = '';
+        let _meta = null;
 
         const _originalOpen = xhr.open;
         xhr.open = function (method, url) {
@@ -65,9 +89,15 @@
             return _originalOpen.apply(xhr, arguments);
         };
 
+        const _originalSend = xhr.send;
+        xhr.send = function (body) {
+            _meta = requestMeta(body);
+            return _originalSend.apply(xhr, arguments);
+        };
+
         xhr.addEventListener('load', function () {
             if (shouldCapture(_url) && (xhr.responseType === '' || xhr.responseType === 'text')) {
-                postCapture(xhr.responseText, _url);
+                postCapture(xhr.responseText, _url, _meta);
             }
         });
 

@@ -44,6 +44,7 @@ importScripts(
     '../modules/truth.js',
     '../modules/threads.js',
     '../modules/facebook.js',
+    '../modules/facebook-comments.js',
     '../modules/pinterest.js',
     '../modules/rednote.js',
     '../modules/rednote-comments.js'
@@ -107,8 +108,42 @@ async function run_init() {
 // ---------------------------------------------------------------------------
 // Handle data captured by the page hook via content script message passing
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Debug capture: keep raw Facebook GraphQL responses that mention comments
+//
+// Off by default; switched on from the popup's 'Debug capture' section. Used to
+// inspect response structures when developing a parser. Each response is stored
+// under its own chrome.storage.local key ('zs-dump-<timestamp>-<n>').
+// ---------------------------------------------------------------------------
+let dump_counter = 0;
+async function maybe_dump(message) {
+    const flag = await chrome.storage.local.get('zs-debug-dump');
+    if (!flag['zs-debug-dump'] || !parseInt(flag['zs-debug-dump'])) {
+        return;
+    }
+    if (!/(^|\.)facebook\.com\//.test(message.url.split('://').pop()) ||
+        !message.url.endsWith('api/graphql/') ||
+        !/comment/i.test(message.responseText)) {
+        return;
+    }
+    const key = 'zs-dump-' + Date.now() + '-' + (dump_counter++);
+    await chrome.storage.local.set({[key]: {
+        time: new Date().toISOString(),
+        url: message.url,
+        page_url: message.documentUrl,
+        request: message.requestMeta || null,
+        response: message.responseText
+    }});
+}
+
 async function handle_capture(message, sender) {
     const tabId = sender.tab ? sender.tab.id : -1;
+
+    try {
+        await maybe_dump(message);
+    } catch (e) {
+        console.error('debug dump failed', e);
+    }
 
     const document_url = message.url;
     const origin_url = message.documentUrl || document_url;

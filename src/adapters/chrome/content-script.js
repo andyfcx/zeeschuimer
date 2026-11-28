@@ -22,7 +22,8 @@ window.addEventListener('message', (event) => {
             type: 'ZS_CAPTURED',
             responseText: event.data.responseText,
             url: event.data.url,
-            documentUrl: event.data.documentUrl
+            documentUrl: event.data.documentUrl,
+            requestMeta: event.data.requestMeta
         });
         if (sent && sent.catch) {
             sent.catch(() => {});

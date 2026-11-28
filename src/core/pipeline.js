@@ -82,8 +82,8 @@ Object.assign(globalThis.zeeschuimer, {
                         });
                     }
                 }));
-
-                return;
+                // no early return: several enabled modules can match one
+                // response (e.g. a Facebook post and the comments under it)
             }
         }
     }

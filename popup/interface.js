@@ -649,6 +649,53 @@ async function init_parse_export() {
 }
 
 /**
+ * Debug capture controls (Chrome popup only)
+ *
+ * Lets the user keep raw Facebook comment responses for parser development.
+ * Does nothing when the section is not part of the page.
+ *
+ * @returns {Promise<void>}
+ */
+async function init_debug_dump() {
+    const checkbox = document.querySelector('#zs-debug-dump');
+    if(!checkbox) {
+        return;
+    }
+
+    const storage = background.browser.storage.local;
+    const stored = await storage.get('zs-debug-dump');
+    checkbox.checked = !!parseInt(stored['zs-debug-dump'] || 0);
+    checkbox.addEventListener('change', async function(e) {
+        await storage.set({'zs-debug-dump': e.target.checked ? '1' : '0'});
+    });
+
+    const dump_keys = async function() {
+        const all = await storage.get(null);
+        return Object.keys(all).filter(key => key.startsWith('zs-dump-')).sort().map(key => [key, all[key]]);
+    };
+
+    const update_count = async function() {
+        const entries = await dump_keys();
+        document.querySelector('#debug-dump-count').innerText = entries.length + ' responses kept';
+    };
+
+    document.querySelector('#debug-dump-download').addEventListener('click', async function() {
+        const entries = await dump_keys();
+        const blob = new Blob([JSON.stringify(entries.map(entry => entry[1]), null, 1)], {type: 'application/json'});
+        await download_file(blob, export_filename('facebook-debug-dump', '', 'json'));
+    });
+
+    document.querySelector('#debug-dump-clear').addEventListener('click', async function() {
+        const entries = await dump_keys();
+        await storage.remove(entries.map(entry => entry[0]));
+        await update_count();
+    });
+
+    await update_count();
+    setInterval(update_count, 2000);
+}
+
+/**
  * Toggle availability of the parsed download buttons
  *
  * @param e
@@ -772,6 +819,7 @@ function fastForward(lastRow, idProp, otherCriteria) {
  */
 document.addEventListener('DOMContentLoaded', async function () {
     await init_parse_export();
+    await init_debug_dump();
 
     get_stats();
     setInterval(get_stats, 1000);

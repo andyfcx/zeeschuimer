@@ -51,6 +51,7 @@
       "modules/truth.js",
       "modules/threads.js",
       "modules/facebook.js",
+      "modules/facebook-comments.js",
       "modules/pinterest.js",
       "modules/rednote.js",
       "modules/rednote-comments.js"
