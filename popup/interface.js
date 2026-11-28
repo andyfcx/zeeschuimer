@@ -1,25 +1,6 @@
-/**
- * The interface opens the item database itself instead of going through the
- * background context; Chrome's service worker cannot hand out references to
- * its objects the way Firefox's background page can.
- */
-const db = new Dexie('zeeschuimer-items');
-db.version(1).stores({
-    items: "++id, item_id, nav_index, source_platform",
-    uploads: "++id",
-    nav: "++id, tab_id, session",
-    settings: "key"
-});
-
-// module metadata (name, domain), requested from the background context
-var platform_modules = null;
-
+const background = browser.extension.getBackgroundPage();
 // whether the parsed .csv/.json download buttons are offered; on by default
 var parse_export_enabled = true;
-
-// number of capture toggles being written to storage right now; while a write
-// is in flight the switches are left alone, so they do not flip back and forth
-var toggle_writes_pending = 0;
 
 var have_4cat = false;
 var xhr;
@@ -85,7 +66,7 @@ function createElement(tag, attributes={}, content=undefined, prepend_icon=undef
  * @returns {Promise<*>}
  */
 async function get_4cat_url(e) {
-    let url = await browser.storage.local.get(['4cat-url']);
+    let url = await background.browser.storage.local.get(['4cat-url']);
     if (url['4cat-url']) {
         url = url['4cat-url'];
     } else {
@@ -117,9 +98,9 @@ async function set_4cat_url(e) {
             }
             url = url.split('/').slice(0, 3).join('/');
         }
-        await browser.storage.local.set({'4cat-url': url});
+        await background.browser.storage.local.set({'4cat-url': url});
     } else {
-        url = await browser.storage.local.get(['4cat-url']);
+        url = await background.browser.storage.local.get(['4cat-url']);
         if(url['4cat-url']) {
             url = url['4cat-url'];
         } else {
@@ -173,26 +154,12 @@ function activate_buttons() {
  */
 async function toggle_listening(e) {
     let platform = e.target.getAttribute('name');
-    let updated = e.target.checked ? 1 : 0;
+    let now = await background.browser.storage.local.get([platform]);
+    let current = !!parseInt(now[platform]);
+    let updated = current ? 0 : 1;
     e.target.parentNode.parentNode.parentNode.parentNode.setAttribute('data-enabled', updated);
 
-    toggle_writes_pending += 1;
-    try {
-        await browser.storage.local.set({[platform]: String(updated)});
-
-        // make sure it was really stored: a switch that says capture is on
-        // while it is not would be worse than an error message
-        const stored = await browser.storage.local.get([platform]);
-        if(!stored.hasOwnProperty(platform) || parseInt(stored[platform]) !== updated) {
-            throw new Error('the browser did not store the setting');
-        }
-    } catch (error) {
-        e.target.checked = !updated;
-        e.target.parentNode.parentNode.parentNode.parentNode.setAttribute('data-enabled', updated ? 0 : 1);
-        alert('Could not ' + (updated ? 'enable' : 'disable') + ' capture for ' + platform + ': ' + error);
-    } finally {
-        toggle_writes_pending -= 1;
-    }
+    await background.browser.storage.local.set({[platform]: String(updated)});
 }
 
 
@@ -200,135 +167,9 @@ async function toggle_listening(e) {
  * Update favicon depending on whether capture is enabled
  */
 function update_icon() {
-    const any_enabled = Array.from(document.querySelectorAll('#item-table .toggle-switch input')).filter(item => item.checked);
+    const any_enabled = Array.from(document.querySelectorAll('.toggle-switch input')).filter(item => item.checked);
     const path = any_enabled.length > 0 ? '/images/zeeschuimer-icon-active.png' : '/images/zeeschuimer-icon-inactive.png';
     document.querySelector('link[rel~=icon]').setAttribute('href', path);
-}
-
-/**
- * Load module metadata from the background context
- *
- * The interface needs to know which platforms exist and what they are called.
- * In Chrome the background context is a service worker that may be asleep, in
- * which case sending it a message wakes it up; if that fails the interface
- * tries again on its next update.
- *
- * @returns {Promise<Object|null>}  Module metadata, or null if unavailable
- */
-async function load_platform_modules() {
-    try {
-        const modules = await browser.runtime.sendMessage({type: 'zeeschuimer-modules'});
-        return (modules && Object.keys(modules).length > 0) ? modules : null;
-    } catch (e) {
-        return null;
-    }
-}
-
-/**
- * Initialise the 'parsed data' switch
- *
- * When on, each platform gets buttons to download its items as a parsed file
- * instead of as raw NDJSON. This is on unless it has been switched off before.
- *
- * @returns {Promise<void>}
- */
-async function init_parse_export() {
-    const stored = await browser.storage.local.get('zs-parse-export');
-    parse_export_enabled = !stored.hasOwnProperty('zs-parse-export') || !!parseInt(stored['zs-parse-export']);
-
-    const checkbox = document.querySelector('#zs-parse-export');
-    checkbox.checked = parse_export_enabled;
-    checkbox.addEventListener('change', toggle_parse_export);
-    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
-}
-
-/**
- * Toggle availability of the parsed download buttons
- *
- * @param e
- * @returns {Promise<void>}
- */
-async function toggle_parse_export(e) {
-    parse_export_enabled = !!e.target.checked;
-    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
-    await browser.storage.local.set({'zs-parse-export': parse_export_enabled ? '1' : '0'});
-}
-
-/**
- * Show what capture is doing
- *
- * Only relevant where capture runs through the debugger API (i.e. in Chrome):
- * it shows how many tabs are being captured from and what has been captured,
- * which is otherwise impossible to tell apart from a platform simply not
- * sending any items.
- *
- * @returns {Promise<void>}
- */
-async function update_capture_status() {
-    const container = document.querySelector('#capture-status');
-    if(!container) {
-        return;
-    }
-
-    if(zs_can_filter_responses) {
-        container.setAttribute('aria-hidden', 'true');
-        return;
-    }
-
-    let stats;
-    try {
-        stats = await browser.runtime.sendMessage({type: 'zeeschuimer-capture-stats'});
-    } catch (e) {
-        return;
-    }
-
-    if(!stats) {
-        return;
-    }
-
-    const shorten = (url) => {
-        const without_protocol = String(url).split('://').pop();
-        return without_protocol.length > 60 ? without_protocol.slice(0, 60) + '\u2026' : without_protocol;
-    };
-
-    let text = 'Capturing with ' + (stats.mechanism || 'an unknown mechanism') + ': ' +
-        stats.attached_tabs + ' tab(s) attached, ' + stats.responses + ' response(s) seen, ' +
-        stats.responses_matched + ' from enabled platforms, ' + stats.items + ' item(s) stored';
-    const last_url = stats.last_match_url || stats.last_url;
-    if(last_url) {
-        text += ' \u2014 last: ' + shorten(last_url);
-    }
-    if(stats.last_error) {
-        text += ' \u2014 ' + stats.last_error;
-    }
-
-    const stored_toggles = stats.stored_toggles ? Object.keys(stats.stored_toggles)
-        .map(key => key.replace('zs-enabled-', '') + '=' + stats.stored_toggles[key]) : [];
-
-    const details = [
-        'stored switches: ' + (stored_toggles.length ? stored_toggles.join(', ') : 'none'),
-        'enabled: ' + (stats.enabled_modules && stats.enabled_modules.length ? stats.enabled_modules.join(', ') : 'none'),
-        'capturable tabs: ' + (stats.capturable_tabs && stats.capturable_tabs.length ? stats.capturable_tabs.join(', ') : 'none'),
-        'session: ' + stats.session
-    ];
-    if(stats.init_error) {
-        details.push('start-up error: ' + stats.init_error);
-    }
-    if(stats.tabs_error) {
-        details.push('tab error: ' + stats.tabs_error);
-    }
-    if(stats.storage_error) {
-        details.push('storage error: ' + stats.storage_error);
-    }
-
-    // the details are only worth showing when something is off: an error, or
-    // a platform that capture is enabled for without a tab being captured
-    const enabled_count = stats.enabled_modules ? stats.enabled_modules.length : 0;
-    const looks_idle = enabled_count > 0 && stats.attached_tabs === 0;
-    const has_error = !!(stats.last_error || stats.init_error || stats.tabs_error || stats.storage_error);
-
-    container.innerText = (looks_idle || has_error) ? text + '\n' + details.join(' \u2014 ') : text;
-    container.setAttribute('aria-hidden', 'false');
 }
 
 /**
@@ -341,20 +182,11 @@ async function update_capture_status() {
  * @returns {Promise<void>}
  */
 async function get_stats() {
-    if(!platform_modules) {
-        // the background context may not have started yet, in which case we
-        // simply try again on the next update
-        platform_modules = await load_platform_modules();
-        if(!platform_modules) {
-            return;
-        }
-    }
-
     let response = [];
     let platform_map = [];
-    Object.keys(platform_modules).forEach(function(platform) { platform_map[platform] = platform_modules[platform].name; });
-    for(let module in platform_modules) {
-        response[module] = await db.items.where("source_platform").equals(module).count();
+    Object.keys(background.zeeschuimer.modules).forEach(function(platform) { platform_map[platform] = background.zeeschuimer.modules[platform].name; });
+    for(let module in background.zeeschuimer.modules) {
+        response[module] = await background.db.items.where("source_platform").equals(module).count();
     }
 
     for (let platform in response) {
@@ -362,7 +194,7 @@ async function get_stats() {
         let new_num_items = parseInt(response[platform]);
         if(!document.querySelector("#" + row_id)) {
             let toggle_field = 'zs-enabled-' + platform;
-            let enabled = await browser.storage.local.get([toggle_field])
+            let enabled = await background.browser.storage.local.get([toggle_field])
             enabled = enabled.hasOwnProperty(toggle_field) && !!parseInt(enabled[toggle_field]);
             let row = createElement("tr", {"id": row_id, 'data-enabled': enabled ? '1' : '0'});
 
@@ -375,7 +207,7 @@ async function get_stats() {
 
             row.appendChild(createElement("td", {'class': 'platform-icon'}, createElement('img', {'src': '/images/platform-icons/' + platform.split('.')[0].split('-')[0] + '.png', 'alt': ''})));
             row.appendChild(createElement("td", {}, createElement('div', {'class': 'toggle-switch'}, checker)));
-            row.appendChild(createElement("td", {}, createElement('a', {'href': 'https://' + platform_modules[platform]['domain']}, platform_map[platform])));
+            row.appendChild(createElement("td", {}, createElement('a', {'href': 'https://' + background.zeeschuimer.modules[platform]['domain']}, platform_map[platform])));
             row.appendChild(createElement("td", {"class": "num-items"}, new Intl.NumberFormat().format(response[platform])));
 
             let actions = createElement("td");
@@ -389,48 +221,29 @@ async function get_stats() {
                 "class": "upload-to-4cat",
             }, "to 4CAT");
 
-            let parsed_csv_button = createElement("button", {
+            actions.appendChild(clear_button);
+            actions.appendChild(download_button);
+            actions.appendChild(createElement("button", {
                 "data-platform": platform,
                 "class": "download-parsed-csv parsed-export tooltippable",
                 "title": "Download the collected items as a parsed, flattened CSV file"
-            }, "parsed .csv");
-            let parsed_json_button = createElement("button", {
+            }, "parsed .csv"));
+            actions.appendChild(createElement("button", {
                 "data-platform": platform,
                 "class": "download-parsed-json parsed-export tooltippable",
                 "title": "Download the collected items as a parsed, flattened JSON file"
-            }, "parsed .json");
-
-            actions.appendChild(clear_button);
-            actions.appendChild(download_button);
-            actions.appendChild(parsed_csv_button);
-            actions.appendChild(parsed_json_button);
+            }, "parsed .json"));
             actions.appendChild(fourcat_button);
 
             row.appendChild(actions);
             document.querySelector("#item-table tbody").appendChild(row);
-        } else {
-            if(new_num_items !== parseInt(document.querySelector("#" + row_id + " .num-items").innerText)) {
-                document.querySelector("#" + row_id + " .num-items").innerText = new Intl.NumberFormat().format(new_num_items);
-            }
-
-            if(!toggle_writes_pending) {
-                // the switch shows what is stored, not what it was set to at
-                // some point: a setting that did not get stored must not look
-                // like capture is enabled
-                let toggle_field = 'zs-enabled-' + platform;
-                let stored = await browser.storage.local.get([toggle_field]);
-                let enabled = stored.hasOwnProperty(toggle_field) && !!parseInt(stored[toggle_field]);
-                let checkbox = document.getElementById(toggle_field);
-                if(checkbox && checkbox.checked !== enabled) {
-                    checkbox.checked = enabled;
-                }
-                document.querySelector("#" + row_id).setAttribute('data-enabled', enabled ? '1' : '0');
-            }
+        } else if(new_num_items !== parseInt(document.querySelector("#" + row_id + " .num-items").innerText)) {
+            document.querySelector("#" + row_id + " .num-items").innerText = new Intl.NumberFormat().format(new_num_items);
         }
     }
 
-    let uploads = await db.uploads.orderBy("id").reverse().limit(10);
-    let num_uploads = parseInt(await db.uploads.orderBy("id").limit(10).count());
+    let uploads = await background.db.uploads.orderBy("id").reverse().limit(10);
+    let num_uploads = parseInt(await background.db.uploads.orderBy("id").limit(10).count());
 
     if(num_uploads > 0 && !document.querySelector('#clear-history')) {
         document.querySelector('#upload-table').parentNode.appendChild(createElement('button', {id: 'clear-history'}, 'Clear history'));
@@ -446,7 +259,7 @@ async function get_stats() {
                 document.querySelector('#upload-table .empty-table-notice').remove();
             }
             let row = createElement("tr", {"id": row_id});
-            row.appendChild(createElement("td", {}, platform_modules[upload.platform]["name"]));
+            row.appendChild(createElement("td", {}, background.zeeschuimer.modules[upload.platform]["name"]));
             row.appendChild(createElement("td", {}, new Intl.NumberFormat().format(upload.items)));
             row.appendChild(createElement("td", {}, (new Date(upload.timestamp)).toLocaleString('en-us', {
                 weekday: "long",
@@ -460,7 +273,6 @@ async function get_stats() {
     });
 
     set_4cat_url(true);
-    await update_capture_status();
     activate_buttons();
     update_icon();
     init_tooltips();
@@ -481,18 +293,26 @@ async function button_handler(event) {
 
     if (event.target.matches('.reset')) {
         let platform = event.target.getAttribute('data-platform');
-        await db.items.where("source_platform").equals(platform).delete();
+        await background.db.items.where("source_platform").equals(platform).delete();
 
     } else if (event.target.matches('.reset-all')) {
-        await db.items.clear();
+        await background.db.items.clear();
 
     } else if (event.target.matches('.download-ndjson')) {
         let platform = event.target.getAttribute('data-platform');
+        let date = new Date();
         event.target.classList.add('loading');
 
-        //let blob = await download_blob(platform, export_filename(platform, '', 'ndjson'));
+        //let blob = await download_blob(platform, 'zeeschuimer-export-' + platform + '-' + date.toISOString().split(".")[0].replace(/:/g, "") + '.ndjson');
         let blob = await get_blob(platform);
-        await download_file(blob, export_filename(platform, '', 'ndjson'));
+        let filename = 'zeeschuimer-export-' + platform + '-' + date.toISOString().split(".")[0].replace(/:/g, "") + '.ndjson';
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const downloadId = await browser.downloads.download({
+            url: window.URL.createObjectURL(blob),
+            filename: filename,
+            conflictAction: 'uniquify'
+        });
+        downloadUrls.set(downloadId, downloadUrl);
 
         event.target.classList.remove('loading');
 
@@ -573,7 +393,7 @@ async function button_handler(event) {
         xhr.send(blob);
 
     } else if(event.target.matches('#clear-history')) {
-        await db.uploads.clear();
+        await background.db.uploads.clear();
         document.querySelector('#clear-history').remove();
         document.querySelectorAll("#upload-table tbody tr").forEach(x => x.remove());
 
@@ -587,7 +407,7 @@ async function button_handler(event) {
             return;
         }
 
-        await db.items.clear();
+        await background.db.items.clear();
 
         event.target.setAttribute('disabled', 'disabled');
         let file = document.querySelector('#ndjson-file').files[0];
@@ -619,7 +439,7 @@ async function button_handler(event) {
                         imported = reformatted_import;
                     }
 
-                    await db.items.add(imported);
+                    await background.db.items.add(imported);
                     imported_items += 1;
                 } catch (e) {
                     skipped += 1;
@@ -717,7 +537,7 @@ const upload_poll = {
      * @returns {Promise<void>}
      */
     add_dataset: async function(progress) {
-        await db.uploads.add({
+        await background.db.uploads.add({
             timestamp: (new Date()).getTime(),
             url: progress["url"],
             platform: progress["datasource"],
@@ -811,6 +631,36 @@ function export_filename(platform, suffix, extension) {
 }
 
 /**
+ * Initialise the 'parsed data' switch
+ *
+ * When on, each platform gets buttons to download its items as a parsed file
+ * in addition to the raw NDJSON. This is on unless it has been switched off.
+ *
+ * @returns {Promise<void>}
+ */
+async function init_parse_export() {
+    const stored = await background.browser.storage.local.get('zs-parse-export');
+    parse_export_enabled = !stored.hasOwnProperty('zs-parse-export') || !!parseInt(stored['zs-parse-export']);
+
+    const checkbox = document.querySelector('#zs-parse-export');
+    checkbox.checked = parse_export_enabled;
+    checkbox.addEventListener('change', toggle_parse_export);
+    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
+}
+
+/**
+ * Toggle availability of the parsed download buttons
+ *
+ * @param e
+ * @returns {Promise<void>}
+ */
+async function toggle_parse_export(e) {
+    parse_export_enabled = !!e.target.checked;
+    document.body.setAttribute('data-parse-export', parse_export_enabled ? '1' : '0');
+    await background.browser.storage.local.set({'zs-parse-export': parse_export_enabled ? '1' : '0'});
+}
+
+/**
  * Use StreamSaver to download a Blob
  *
  * This is advantageous for very large files because the download starts
@@ -855,12 +705,12 @@ async function iterate_items(platform, callback) {
         // we paginate here in this somewhat roundabout way because firefox
         // crashes if we query everything in one go for large datasets
         if(!previous) {
-            items = await db.items
+            items = await background.db.items
                 .orderBy('id')
                 .filter(item => item.source_platform === platform)
                 .limit(500).toArray();
         } else {
-            items = await db.items
+            items = await background.db.items
                 .where('id')
                 .aboveOrEqual(previous.id)
                 .filter(fastForward(previous, 'id', item => item.source_platform === platform))
@@ -921,7 +771,6 @@ function fastForward(lastRow, idProp, otherCriteria) {
  * Init!
  */
 document.addEventListener('DOMContentLoaded', async function () {
-    platform_modules = await load_platform_modules();
     await init_parse_export();
 
     get_stats();
@@ -933,19 +782,19 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     const version_container = document.querySelector('.version a');
     const current_version = version_container.innerText;
-    const known_version = await browser.storage.local.get('zs-version');
+    const known_version = await background.browser.storage.local.get('zs-version');
     if(!known_version || current_version !== known_version['zs-version']) {
         const version_alert = createElement('span', {'class': 'popup new-version'}, 'Zeeschuimer has been updated to a new version! You can read the release notes via this link.');
         const ok_button = createElement('button', {'class': 'close-popup'}, 'OK');
         ok_button.addEventListener('click', async function(e) {
-            await browser.storage.local.set({'zs-version': current_version});
+            await background.browser.storage.local.set({'zs-version': current_version});
             document.querySelector('.new-version').remove();
         });
         version_alert.appendChild(ok_button);
         document.querySelector('header').appendChild(version_alert);
     }
 
-    const fourcat_url = await browser.storage.local.get('4cat-url');
+    const fourcat_url = await background.browser.storage.local.get('4cat-url');
     document.querySelector('#fourcat-url').value = fourcat_url['4cat-url'] ? fourcat_url['4cat-url'] : '';
 
     browser.downloads.onChanged.addListener(downloadListener);

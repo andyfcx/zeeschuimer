@@ -3,11 +3,12 @@
 .vs
 .DS_Store
 dist
-*.zip
-*.xpi
+build/
 
 # Testing artefacts
 .temp-profile
 
 # logs
 geckodriver.log
+*.zip
+*.xpi

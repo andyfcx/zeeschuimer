@@ -28,7 +28,7 @@ Currently, it supports the following platforms:
 * [Gab](https://gab.com)
 * [Truth Social](https://truth.social)
 * [Pinterest](https://pinterest.com)
-* [RedNote/Xiaohongshu](https://xiaohongshu.com)
+* [RedNote/Xiaohongshu](https://xiaohongshu.com) (posts and comments)
 
 Platform support requires regular maintenance to keep up with changes to the platforms. If something does not work, we
 welcome issues and pull requests. See 'Limitations' below for some known limitations to data capture.
@@ -36,103 +36,103 @@ welcome issues and pull requests. See 'Limitations' below for some known limitat
 The extension does not interfere with your normal browsing and never uploads data automatically, only when you
 explicitly ask it to do so. It uses the
 [WebRequest](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest) browser API to
-locally collect and parse the data search engines are sending to your browser as you use it.
+locally collect and parse the data search engines are sending to your browser as you use it (in Chrome, which does not 
+offer that API for reading responses, it observes the page's own `fetch`/`XMLHttpRequest` calls instead). All collected
+data stays in your browser until you export it.
 
 ## Installation
 
-This is Andy's fork of Zeeschuimer ([andyfcx/zeeschuimer](https://github.com/andyfcx/zeeschuimer)), which adds Chrome 
-support and parsed CSV/JSON downloads on top of the 
-[upstream DMI extension](https://github.com/digitalmethodsinitiative/zeeschuimer). It has no signed releases of its 
-own, so it is always installed from a local copy of the code, either way you get one:
+This is a fork of the [upstream DMI extension](https://github.com/digitalmethodsinitiative/zeeschuimer) that runs in 
+both Firefox and Chrome and can also export parsed CSV/JSON files. It has no signed releases or store listing, so it is 
+installed from a local copy of the code, built with a short script.
+
+### 1. Get the code
 
 * **With git:** `git clone https://github.com/andyfcx/zeeschuimer.git`
 * **Without git:** open the [repository page](https://github.com/andyfcx/zeeschuimer), click the green 'Code' button, 
-  then 'Download ZIP', and unzip it.
+  choose 'Download ZIP', and unzip it.
 
-Then follow the steps for your browser below.
+### 2. Build it
 
-### Firefox
-Because this fork is not signed, it is loaded as a *temporary* add-on, which stays installed until Firefox is closed 
-and needs to be loaded again after that (repeating steps 2-3 below; your captured data is kept).
+You need a terminal with `bash` (macOS and Linux have it; on Windows use WSL or Git Bash). In the folder from step 1, 
+run the build for your browser:
 
-1. Open Firefox and go to `about:debugging#/runtime/this-firefox`.
-2. Click 'Load Temporary Add-on...' and select the `manifest.json` file inside the folder you downloaded.
-3. Go to `about:addons`, open the 'Extensions' tab, and make sure Zeeschuimer is enabled there.
-4. Its icon (<img alt="Zeeschuimer's browser icon, a yellow 'Z' on a green background" src="images/zeeschuimer-16.png"> 
-   a yellow 'Z') should now appear in the toolbar; if you don't see it, click the puzzle-piece 'Extensions' icon to 
-   find it there, and consider pinning it so it stays visible.
-
-If you'd rather run the code straight from a git checkout instead of reloading a downloaded copy, you can also 
-[do so from the Firefox debugging console](https://www.youtube.com/watch?v=J7el77F1ckg).
-
-### Chrome
-Chrome needs a manifest v3 version of the extension, which is built from the same source with a separate manifest 
-(`manifest-chrome.json`). From a terminal, in the folder you downloaded, run:
-
-```
-./build-chrome.sh
+```bash
+bash scripts/build-firefox.sh   # creates build/firefox/
+bash scripts/build-chrome.sh    # creates build/chrome/
 ```
 
-This assembles the extension in `dist/chrome`, as symlinks back to the source files. To install it, go to 
-`chrome://extensions`, switch on 'Developer mode', click 'Load unpacked' and select the `dist/chrome` folder. Chrome 111 
-or later is required. This also works in other Chromium-based browsers, such as Edge and Brave.
+Run the script again whenever you update the code.
 
-Because the assembled extension points at the source files, it only has to be loaded once: after editing the source, 
-pressing 'Reload' on the extension in `chrome://extensions` is enough. The script only needs to be run again when a file 
-is added or removed. For a self-contained copy and a zip file to distribute, run `./build-chrome.sh --package`.
+### 3a. Install in Firefox (89 or later)
 
-Capture works differently in Chrome. Chrome extensions cannot read response bodies from the browser's own networking 
-API, and reading them in the page instead does not work either: a script injected into a page's own context is subject 
-to that page's content security policy, which the supported platforms (Facebook in particular) do not allow extension 
-scripts under. Chrome therefore captures through the same protocol the developer tools use, which has two consequences:
+Because this build is not signed, Firefox loads it as a *temporary* add-on. It stays until Firefox is closed; after a 
+restart, repeat steps 1-3 below (captured data is kept).
 
-* Chrome asks for permission to 'debug' pages when the extension is installed, and shows a notification bar 
-  ('Zeeschuimer started debugging this browser') in tabs that capture is active in. The bar appears only for tabs 
-  showing a platform that capture is switched on for.
-* The developer tools cannot be used in a tab while capture is active in it. If you open them anyway, capture stops for 
-  that tab; the interface says so, and closing the developer tools and reloading the page resumes it.
+1. Go to `about:debugging#/runtime/this-firefox`.
+2. Click 'Load Temporary Add-on...' and select any file inside `build/firefox/`, for example `manifest.json`.
+3. Go to `about:addons`, open 'Extensions', and make sure Zeeschuimer is enabled.
 
-The interface shows how many tabs are being captured from and how much has been captured, so you can tell capture is 
-working before exporting, and explains itself when it is capturing nothing. Everything else, including the exports, is 
-identical to Firefox.
+### 3b. Install in Chrome (111 or later)
 
-Note that removing the extension in `chrome://extensions` also clears its settings, so after loading it again capture is 
-switched off for every platform. Pressing 'Reload' on the extension keeps them.
+Works in other Chromium-based browsers (Edge, Brave) as well.
 
-### Try it
+1. Go to `chrome://extensions` and switch on 'Developer mode' (top right).
+2. Click 'Load unpacked' and select the `build/chrome/` folder.
+3. After updating the code and re-running the build, press the reload button on the extension's card.
 
-However you installed it, the quickest way to check it worked: open Zeeschuimer's interface (its icon in the toolbar), 
-switch capture on for Facebook, then browse to facebook.com and scroll a little. Zeeschuimer's item count for Facebook 
-should go up as you scroll; click '.ndjson' or 'parsed .csv' next to it to export what was captured. See 'How to use' 
-below for the rest.
+Note: removing the extension in `chrome://extensions` also clears its settings, so capture is switched off again for 
+every platform afterwards. Reloading it keeps them.
+
+### 4. Pin the icon
+
+The Zeeschuimer icon (<img alt="Zeeschuimer's browser icon, a yellow 'Z' on a green background" src="images/zeeschuimer-16.png">) 
+may be hidden at first. Click the puzzle-piece 'Extensions' icon in the toolbar and pin Zeeschuimer so it stays visible.
 
 ## How to use
-A [guide to using Zeeschuimer and 4CAT](https://zeeschuimer.4cat.nl/) is available. Basic instructions 
-are as follows: 
 
-Install the browser extension in a Firefox browser. A button with the Zeeschuimer logo (<img alt="Zeeschuimer's browser icon, a yellow 'Z' on a green background" src="images/zeeschuimer-16.png">) will appear in the browser toolbar. Click it 
-to open the Zeeschuimer interface. Enable capturing for the sites you want to capture from.
+A [guide to using Zeeschuimer and 4CAT](https://zeeschuimer.4cat.nl/) is available. Basic instructions are as follows.
 
-Note that after installation in Firefox, the extension icon may not be immediately visible in the toolbar. If you can't 
-find Zeeschuimer's icon, look for the 'Extensions' icon (a puzzle piece); clicking it will show all available extensions 
-that are not shown in the main browser toolbar.
+1. **Open the interface.** Click the Zeeschuimer icon in the toolbar.
+2. **Switch capture on.** Turn on the switch next to each platform you want to collect from. Capture is off by default 
+   and only runs for platforms that are switched on.
+3. **Browse.** Go to the platform's site, log in as you normally would, and scroll or click through the content you want. 
+   The item count per platform in the interface goes up as items are detected. If it stays at zero, see 
+   'Troubleshooting' below.
+4. **Export.** When you have what you need, use the buttons next to the platform:
 
-Next, simply browse a supported platform's site. You will see the amount of items detected per platform increase as you 
-browse. When you have the items you need, you can export the data as an [ndjson](https://ndjson.org) file, or upload it
-to a 4CAT instance where a 4CAT dataset will be created from the uploaded items. You can then run 4CAT's analytical 
-processors on the data.
+   | Button | What you get |
+   |---|---|
+   | `.ndjson` | Every captured item in full, as an [ndjson](https://ndjson.org) file (one JSON object per line) |
+   | `parsed .csv` | A flat table of the most useful fields (post ID, URL, date, text, attachments, engagement counts), one row per post, duplicates removed. Opens directly in Excel |
+   | `parsed .json` | The same flat table as JSON |
+   | `to 4CAT` | Uploads the items to a [4CAT](https://github.com/digitalmethodsinitiative/4cat) instance |
+   | `Delete` | Removes this platform's captured items |
 
-To upload to 4CAT, copy the URL of the website of the 4CAT instance to the "4CAT instance" field at the top of 
-Zeeschuimer's interface. You can then use the "to 4CAT" button to create a new 4CAT dataset from the captured data. 
-After uploading, Zeeschuimer will show you a link and the ten most recently uploaded datasets are shown at the bottom of
-the interface.
+   The parsed buttons can be hidden with the 'Offer parsed downloads' switch. Facebook, TikTok, Twitter/X and Threads have
+   dedicated parsers; other platforms use a generic one, so check the columns before relying on them. A short summary 
+   (item counts before and after removing duplicates) is shown below the switch after each export.
+5. **Reset between collections.** Delete a platform's items *before* starting a new collection. For example, to build a 
+   dataset for one TikTok hashtag: delete the TikTok items, open the hashtag's page, scroll until you are satisfied, then 
+   export.
 
-Don't forget to reset the data as needed. For example, if you want to create a dataset for a given TikTok hashtag, first
-reset the TikTok data in Zeeschuimer, _then_ go to the hashtag's "Explore" page on TikTok, and then upload the dataset
-when you've scrolled down enough to be satisfied with the amount of items.
+To upload to 4CAT, paste the address of your 4CAT instance into the '4CAT instance' field at the top of the interface, 
+then use 'to 4CAT'. Zeeschuimer shows a link to the new dataset afterwards, and the ten most recent uploads are listed 
+at the bottom.
 
-If you find yourself scrolling a lot to collect data, consider using another browser extension to do it for you, for 
-example [FoxScroller](https://addons.mozilla.org/en-US/firefox/addon/foxscroller/).
+If you find yourself scrolling a lot, consider an auto-scroll extension to do it for you, for example 
+[FoxScroller](https://addons.mozilla.org/en-US/firefox/addon/foxscroller/) in Firefox.
+
+### Troubleshooting
+
+* **Count stays at zero.** Check that the platform's switch is on, then *reload the page* after switching it on; 
+  collection starts from the next page load. In Chrome, also make sure the extension was reloaded after an update.
+* **Items from the start of a page are missing (Chrome).** Chrome capture hooks the page's network calls once the page 
+  starts loading, so requests that finish extremely early may be missed. Reload and scroll again.
+* **Chrome data stops after a long idle time.** Chrome may suspend the extension's background worker. Data already 
+  collected is safe; reload the page and continue.
+* **Something looks wrong in the data.** Platforms change often. Always cross-check exports against what you see in the 
+  browser, and open an issue with the platform and page type if it is broken.
 
 ### Parsed downloads
 The raw ndjson export contains everything the platform sent, which is a lot more than most analyses need. With the 
@@ -171,9 +171,9 @@ platform. The following limitations are known:
   * 'Suggested for you' and 'Sponsored' posts on the front page feed
 * *TikTok* items that cannot be captured:
   * Live streams
-* In *Chrome*, capture only runs in tabs the extension is attached to, which it does when a tab navigates to a platform 
-  that capture is switched on for. Responses a tab loaded before that (for example when you switch a platform on while 
-  its page is already open) are not captured; reloading the page captures them.
+* In *Chrome*, capture works by hooking the page's `fetch` and `XMLHttpRequest` calls, so it only sees requests made 
+  by the page's scripts after the hook is in place. Responses loaded before that, such as a page's initial HTML, are 
+  not captured; reloading the page after switching capture on picks up what the page requests afterwards.
 
 For some platforms, the level of detail of the data that can be collected depends on the page it is captured from:
 
@@ -184,6 +184,31 @@ For some platforms, the level of detail of the data that can be collected depend
 
 Note that these are *known* limitations; data capture may break or change based on platform changes. Always 
 cross-reference captured data with what you are seeing in your browser.
+
+## Development
+
+The code is organised as a shared core with one adapter per browser, producing a Firefox (Manifest V2) and a Chrome 
+(Manifest V3) build.
+
+```
+src/
+  core/          # Shared: database, module registry, parse pipeline, navigation, zs-parser (parsed exports)
+  adapters/
+    firefox/     # Firefox background (webRequest filterResponseData)
+    chrome/      # Chrome service worker, content script, page hook
+  modules/       # Platform parsers
+manifests/       # firefox.json (MV2), chrome.json (MV3)
+scripts/         # build-firefox.sh, build-chrome.sh
+popup/           # Interface (interface-chrome.html is the Chrome variant)
+```
+
+| | Firefox | Chrome |
+|---|---|---|
+| Manifest | V2 | V3 |
+| Capture | `filterResponseData`: full response bodies from the networking layer | Page-injected `fetch`/`XMLHttpRequest` hook, forwarded to the service worker |
+| Completeness | All matching HTTPS requests | Requests made via `fetch` or XHR after the hook is injected |
+| Background | Persistent page | Service worker (may be suspended) |
+| Popup access to data | `browser.extension.getBackgroundPage()` | Popup opens the Dexie database itself; module list kept in `chrome.storage.local` |
 
 ## Credits & license
 Zeeschuimer was developed by Stijn Peeters for the [Digital Methods Initiative](https://digitalmethods.net) and is 
