@@ -52,15 +52,28 @@ importScripts(
 // ---------------------------------------------------------------------------
 // Chrome-specific initialization
 // ---------------------------------------------------------------------------
-async function init() {
+// init() is triggered by onInstalled, onStartup and directly at load; those
+// can fire in the same service worker lifetime, so share a single run to avoid
+// racing on the session record (duplicate-key DexieError on first run).
+let init_promise = null;
+function init() {
+    if (!init_promise) {
+        init_promise = run_init().catch(function (e) {
+            init_promise = null;
+            throw e;
+        });
+    }
+    return init_promise;
+}
+
+async function run_init() {
     let session = await db.settings.get("session");
     if (!session) {
         session = {"key": "session", "value": 0};
-        await db.settings.add(session);
     }
     session["value"] += 1;
     zeeschuimer.session = session["value"];
-    await db.settings.update("session", session);
+    await db.settings.put(session);
     await db.nav.where("session").notEqual(zeeschuimer.session).delete();
 
     // Persist module metadata to local storage so the popup can read it
@@ -85,8 +98,8 @@ async function init() {
             }
         }
         const path = enabled.length > 0
-            ? 'images/zeeschuimer-icon-active.png'
-            : 'images/zeeschuimer-icon-inactive.png';
+            ? '/images/zeeschuimer-icon-active.png'
+            : '/images/zeeschuimer-icon-inactive.png';
         chrome.action.setIcon({path: path});
     }, 2000);
 }
@@ -146,7 +159,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     return false;
 });
 
-chrome.webNavigation.onCommitted.addListener(zeeschuimer.nav_handler);
+chrome.webNavigation.onCommitted.addListener(e => zeeschuimer.nav_handler(e));
 
 chrome.action.onClicked.addListener(async () => {
     const tab = await has_tab();

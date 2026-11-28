@@ -22,7 +22,7 @@ _zsDb.version(1).stores({
 });
 
 // Build the background-like object interface.js expects
-const background = {
+const _zsBackground = {
     db: _zsDb,
     browser: {
         storage: {
@@ -31,7 +31,7 @@ const background = {
         downloads: chrome.downloads,
         runtime:   chrome.runtime,
         extension: {
-            getBackgroundPage: () => background
+            getBackgroundPage: () => _zsBackground
         }
     },
     zeeschuimer: {
@@ -43,12 +43,12 @@ const background = {
 // (set during init() in src/adapters/chrome/background.js)
 chrome.storage.local.get('zs-module-list').then(result => {
     if (result && result['zs-module-list']) {
-        background.zeeschuimer.modules = result['zs-module-list'];
+        _zsBackground.zeeschuimer.modules = result['zs-module-list'];
     }
 });
 
 // Polyfill the global `browser` namespace so calls like
 // browser.downloads.download() and browser.downloads.onChanged work
-if (typeof browser === 'undefined') {
-    window.browser = background.browser;
-}
+// Always override: recent Chrome versions may expose a native `browser`
+// alias whose extension.getBackgroundPage() returns nothing under MV3.
+window.browser = _zsBackground.browser;

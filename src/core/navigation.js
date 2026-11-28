@@ -22,12 +22,12 @@ Object.assign(globalThis.zeeschuimer, {
             tabId = tabId.tabId;
         }
 
-        let nav = await db.nav.where({"session": this.session, "tab_id": tabId});
+        let nav = await db.nav.where({"session": zeeschuimer.session, "tab_id": tabId});
         if (!nav) {
-            nav = {"session": this.session, "tab_id": tabId, "index": 0};
+            nav = {"session": zeeschuimer.session, "tab_id": tabId, "index": 0};
             await db.nav.add(nav);
         }
 
-        await db.nav.where({"session": this.session, "tab_id": tabId}).modify({"index": nav["index"] + 1});
+        await db.nav.where({"session": zeeschuimer.session, "tab_id": tabId}).modify({"index": nav["index"] + 1});
     }
 });
